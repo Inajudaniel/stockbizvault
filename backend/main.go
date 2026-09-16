@@ -43,6 +43,23 @@ func main() {
 			http.StatusMethodNotAllowed,
 		)
 	})
+	// =========================
+	// PRODUCT SEARCH
+	// =========================
+	// GET /api/products/search?q=milk
+	http.HandleFunc("/api/products/search", func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method != http.MethodGet {
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		handlers.SearchProducts(w, r)
+	})
 
 	// =========================
 	// SINGLE PRODUCT ROUTES
