@@ -17,3 +17,19 @@ type Product struct {
 	ExpiryDate    string  `json:"expiryDate"`
 	Supplier      string  `json:"supplier"`
 }
+
+// StockRequest represents a request to add stock to a product.
+type StockRequest struct {
+	Quantity int `json:"quantity"`
+}
+
+// StockMovement represents a change in product stock.
+type StockMovement struct {
+	ID            int    `json:"id"`
+	ProductID     int    `json:"productId"`
+	Type          string `json:"type"`
+	Quantity      int    `json:"quantity"`
+	PreviousStock int    `json:"previousStock"`
+	NewStock      int    `json:"newStock"`
+	Reason        string `json:"reason"`
+}
