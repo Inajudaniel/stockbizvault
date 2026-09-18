@@ -212,6 +212,107 @@ func main() {
 	})
 
 	// =========================
+	// CUSTOMER ROUTES
+	// =========================
+
+	// GET /api/customers
+	// POST /api/customers
+	http.HandleFunc("/api/customers/", func(w http.ResponseWriter, r *http.Request) {
+
+		// Customer debt routes.
+		if strings.HasSuffix(r.URL.Path, "/debts") {
+			if r.Method == http.MethodGet {
+				handlers.GetCustomerDebts(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Customer payment routes.
+		if strings.HasSuffix(r.URL.Path, "/payments") {
+			if r.Method == http.MethodGet {
+				handlers.GetCustomerPayments(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Normal customer operations.
+		switch r.Method {
+		case http.MethodGet:
+			handlers.GetCustomer(w, r)
+
+		case http.MethodPut:
+			handlers.UpdateCustomer(w, r)
+
+		case http.MethodDelete:
+			handlers.DeleteCustomer(w, r)
+
+		default:
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+		}
+	})
+
+	// =========================
+	// DEBT ROUTES
+	// =========================
+
+	// GET /api/debts
+	// POST /api/debts
+	http.HandleFunc("/api/debts", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			handlers.GetDebts(w, r)
+			return
+		}
+
+		if r.Method == http.MethodPost {
+			handlers.CreateDebt(w, r)
+			return
+		}
+
+		http.Error(
+			w,
+			"Method not allowed",
+			http.StatusMethodNotAllowed,
+		)
+	})
+
+	http.HandleFunc("/api/payments", func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method == http.MethodGet {
+			handlers.GetPayments(w, r)
+			return
+		}
+
+		if r.Method == http.MethodPost {
+			handlers.CreatePayment(w, r)
+			return
+		}
+
+		http.Error(
+			w,
+			"Method not allowed",
+			http.StatusMethodNotAllowed,
+		)
+	})
+
+	// =========================
 	// START SERVER
 	// =========================
 
