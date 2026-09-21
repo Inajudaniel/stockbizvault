@@ -1,36 +1,151 @@
 package main
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 
 	"stockbizvault/handlers"
 )
 
-// Home page handler
-func homeHandler(w http.ResponseWriter, r *http.Request) {
-	fmt.Fprintln(w, "Welcome to StockBizVault!")
-}
-
 func main() {
 
 	// =========================
 	// HOME ROUTE
 	// =========================
-	// GET /
-	http.HandleFunc("/", homeHandler)
+
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("Welcome to StockBizVault!"))
+	})
+
 	// =========================
-	// SALES ROUTE
+	// PRODUCT ROUTES
 	// =========================
-	// POST /api/sales
+
+	// GET  /api/products
+	// POST /api/products
+	http.HandleFunc("/api/products", func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method == http.MethodGet {
+			handlers.GetProducts(w, r)
+			return
+		}
+
+		if r.Method == http.MethodPost {
+			handlers.AddProduct(w, r)
+			return
+		}
+
+		http.Error(
+			w,
+			"Method not allowed",
+			http.StatusMethodNotAllowed,
+		)
+	})
+
+	// Product-specific routes.
+	http.HandleFunc("/api/products/", func(w http.ResponseWriter, r *http.Request) {
+
+		// Search products.
+		if strings.HasPrefix(r.URL.Path, "/api/products/search") {
+			if r.Method == http.MethodGet {
+				handlers.SearchProducts(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Low-stock products.
+		if r.URL.Path == "/api/products/low-stock" {
+			if r.Method == http.MethodGet {
+				handlers.GetLowStockProducts(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Stock-in.
+		if strings.HasSuffix(r.URL.Path, "/stock-in") {
+			if r.Method == http.MethodPost {
+				handlers.StockIn(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Stock-out.
+		if strings.HasSuffix(r.URL.Path, "/stock-out") {
+			if r.Method == http.MethodPost {
+				handlers.StockOut(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Stock movements.
+		if strings.HasSuffix(r.URL.Path, "/stock-movements") {
+			if r.Method == http.MethodGet {
+				handlers.GetStockMovements(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+
+		// Normal product operations.
+		switch r.Method {
+		case http.MethodGet:
+			handlers.GetProduct(w, r)
+
+		case http.MethodPut:
+			handlers.UpdateProduct(w, r)
+
+		case http.MethodDelete:
+			handlers.DeleteProduct(w, r)
+
+		default:
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+		}
+	})
 
 	// =========================
 	// SALES ROUTES
 	// =========================
+
 	// GET  /api/sales
 	// POST /api/sales
-
 	http.HandleFunc("/api/sales", func(w http.ResponseWriter, r *http.Request) {
 
 		if r.Method == http.MethodGet {
@@ -53,8 +168,8 @@ func main() {
 	// =========================
 	// DASHBOARD ROUTE
 	// =========================
-	// GET /api/dashboard
 
+	// GET /api/dashboard
 	http.HandleFunc("/api/dashboard", func(w http.ResponseWriter, r *http.Request) {
 
 		if r.Method != http.MethodGet {
@@ -70,19 +185,20 @@ func main() {
 	})
 
 	// =========================
-	// PRODUCT ROUTES
+	// CUSTOMER ROUTES
 	// =========================
-	// GET  /api/products -> Get all products
-	// POST /api/products -> Add a new product
-	http.HandleFunc("/api/products", func(w http.ResponseWriter, r *http.Request) {
+
+	// GET  /api/customers
+	// POST /api/customers
+	http.HandleFunc("/api/customers", func(w http.ResponseWriter, r *http.Request) {
 
 		if r.Method == http.MethodGet {
-			handlers.GetProducts(w, r)
+			handlers.GetCustomers(w, r)
 			return
 		}
 
 		if r.Method == http.MethodPost {
-			handlers.AddProduct(w, r)
+			handlers.AddCustomer(w, r)
 			return
 		}
 
@@ -93,134 +209,21 @@ func main() {
 		)
 	})
 
-	// =========================
-	// PRODUCT SEARCH
-	// =========================
-	// GET /api/products/search?q=milk
-	http.HandleFunc("/api/products/search", func(w http.ResponseWriter, r *http.Request) {
-
-		if r.Method != http.MethodGet {
-			http.Error(
-				w,
-				"Method not allowed",
-				http.StatusMethodNotAllowed,
-			)
-			return
-		}
-
-		handlers.SearchProducts(w, r)
-	})
-
-	// =========================
-	// LOW-STOCK PRODUCTS
-	// =========================
-	// GET /api/products/low-stock
-	http.HandleFunc("/api/products/low-stock", func(w http.ResponseWriter, r *http.Request) {
-
-		if r.Method != http.MethodGet {
-			http.Error(
-				w,
-				"Method not allowed",
-				http.StatusMethodNotAllowed,
-			)
-			return
-		}
-
-		handlers.GetLowStockProducts(w, r)
-	})
-
-	// =========================
-	// SINGLE PRODUCT + STOCK IN
-	// =========================
-	// GET    /api/products/1
-	// PUT    /api/products/1
-	// DELETE /api/products/1
-	// POST   /api/products/2/stock-in
-
-	http.HandleFunc("/api/products/", func(w http.ResponseWriter, r *http.Request) {
-
-		// Check if this is a stock movement history request.
-		if strings.HasSuffix(r.URL.Path, "/stock-movements") {
-
-			if r.Method != http.MethodGet {
-				http.Error(
-					w,
-					"Method not allowed",
-					http.StatusMethodNotAllowed,
-				)
-				return
-			}
-
-			handlers.GetStockMovements(w, r)
-			return
-		}
-
-		// Check if this is a stock-in request.
-		if strings.HasSuffix(r.URL.Path, "/stock-in") {
-
-			if r.Method != http.MethodPost {
-				http.Error(
-					w,
-					"Method not allowed",
-					http.StatusMethodNotAllowed,
-				)
-				return
-			}
-
-			handlers.StockIn(w, r)
-			return
-		}
-
-		// Check if this is a stock-out request.
-		if strings.HasSuffix(r.URL.Path, "/stock-out") {
-
-			if r.Method != http.MethodPost {
-				http.Error(
-					w,
-					"Method not allowed",
-					http.StatusMethodNotAllowed,
-				)
-				return
-			}
-
-			handlers.StockOut(w, r)
-			return
-		}
-		// Get one product.
-		if r.Method == http.MethodGet {
-			handlers.GetProduct(w, r)
-			return
-		}
-
-		// Update one product.
-		if r.Method == http.MethodPut {
-			handlers.UpdateProduct(w, r)
-			return
-		}
-
-		// Delete one product.
-		if r.Method == http.MethodDelete {
-			handlers.DeleteProduct(w, r)
-			return
-		}
-
-		http.Error(
-			w,
-			"Method not allowed",
-			http.StatusMethodNotAllowed,
-		)
-	})
-
-	// =========================
-	// CUSTOMER ROUTES
-	// =========================
-
-	// GET /api/customers
-	// POST /api/customers
+	// Customer-specific routes.
+	//
+	// GET    /api/customers/{id}
+	// PUT    /api/customers/{id}
+	// DELETE /api/customers/{id}
+	// GET    /api/customers/{id}/debts
+	// GET    /api/customers/{id}/payments
 	http.HandleFunc("/api/customers/", func(w http.ResponseWriter, r *http.Request) {
 
-		// Customer debt routes.
+		// =========================
+		// CUSTOMER DEBT ROUTES
+		// =========================
+
 		if strings.HasSuffix(r.URL.Path, "/debts") {
+
 			if r.Method == http.MethodGet {
 				handlers.GetCustomerDebts(w, r)
 				return
@@ -234,8 +237,12 @@ func main() {
 			return
 		}
 
-		// Customer payment routes.
+		// =========================
+		// CUSTOMER PAYMENT ROUTES
+		// =========================
+
 		if strings.HasSuffix(r.URL.Path, "/payments") {
+
 			if r.Method == http.MethodGet {
 				handlers.GetCustomerPayments(w, r)
 				return
@@ -249,8 +256,12 @@ func main() {
 			return
 		}
 
-		// Normal customer operations.
+		// =========================
+		// NORMAL CUSTOMER ROUTES
+		// =========================
+
 		switch r.Method {
+
 		case http.MethodGet:
 			handlers.GetCustomer(w, r)
 
@@ -273,9 +284,10 @@ func main() {
 	// DEBT ROUTES
 	// =========================
 
-	// GET /api/debts
+	// GET  /api/debts
 	// POST /api/debts
 	http.HandleFunc("/api/debts", func(w http.ResponseWriter, r *http.Request) {
+
 		if r.Method == http.MethodGet {
 			handlers.GetDebts(w, r)
 			return
@@ -293,6 +305,12 @@ func main() {
 		)
 	})
 
+	// =========================
+	// PAYMENT ROUTES
+	// =========================
+
+	// GET  /api/payments
+	// POST /api/payments
 	http.HandleFunc("/api/payments", func(w http.ResponseWriter, r *http.Request) {
 
 		if r.Method == http.MethodGet {
@@ -316,11 +334,7 @@ func main() {
 	// START SERVER
 	// =========================
 
-	fmt.Println("StockBizVault backend running on http://localhost:8080")
+	println("StockBizVault backend running on http://localhost:8080")
 
-	err := http.ListenAndServe(":8080", nil)
-
-	if err != nil {
-		fmt.Println("Server error:", err)
-	}
+	http.ListenAndServe(":8080", nil)
 }
