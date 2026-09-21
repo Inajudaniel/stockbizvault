@@ -166,6 +166,24 @@ func main() {
 	})
 
 	// =========================
+	// SALE TRANSACTION ROUTES
+	// =========================
+
+	// POST /api/sale-transactions
+	http.HandleFunc("/api/sale-transactions", func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method == http.MethodPost {
+			handlers.CreateSaleTransaction(w, r)
+			return
+		}
+
+		http.Error(
+			w,
+			"Method not allowed",
+			http.StatusMethodNotAllowed,
+		)
+	})
+	// =========================
 	// DASHBOARD ROUTE
 	// =========================
 
