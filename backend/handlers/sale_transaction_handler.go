@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -40,32 +41,99 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 
 	err := json.NewDecoder(r.Body).Decode(&request)
 	if err != nil {
-		http.Error(w, "Invalid sale transaction data", http.StatusBadRequest)
+		http.Error(
+			w,
+			"Invalid sale transaction data",
+			http.StatusBadRequest,
+		)
 		return
 	}
 
+	// =========================
+	// BASIC VALIDATION
+	// =========================
+
 	if len(request.Items) == 0 {
-		http.Error(w, "At least one product is required", http.StatusBadRequest)
+		http.Error(
+			w,
+			"At least one product is required",
+			http.StatusBadRequest,
+		)
 		return
 	}
 
 	if request.PaymentMethod == "" {
-		http.Error(w, "Payment method is required", http.StatusBadRequest)
+		http.Error(
+			w,
+			"Payment method is required",
+			http.StatusBadRequest,
+		)
 		return
 	}
 
-	// Create a unique ID for this sale.
-	saleID := GetNextSaleTransactionID()
+	// =========================
+	// CREDIT SALE VALIDATION
+	// =========================
 
+	if request.PaymentMethod == "credit" && request.CustomerID <= 0 {
+		http.Error(
+			w,
+			"Customer ID is required for credit sales",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	if request.PaymentMethod == "credit" {
+		customerExists := false
+
+		for _, customer := range Customers {
+			if customer.ID == request.CustomerID {
+				customerExists = true
+				break
+			}
+		}
+
+		if !customerExists {
+			http.Error(
+				w,
+				"Customer not found",
+				http.StatusNotFound,
+			)
+			return
+		}
+
+		if request.DueDate == "" {
+			http.Error(
+				w,
+				"Due date is required for credit sales",
+				http.StatusBadRequest,
+			)
+			return
+		}
+	}
+
+	// =========================
+	// CALCULATE SALE
+	// =========================
+
+	saleID := GetNextSaleTransactionID()
 	total := 0.0
 
 	transactionItems := []models.SaleItem{}
 
-	// Check every item before changing stock.
+	// =========================
+	// VALIDATE ALL PRODUCTS
+	// =========================
+
 	for _, requestedItem := range request.Items {
 
 		if requestedItem.ProductID <= 0 {
-			http.Error(w, "Product ID is required", http.StatusBadRequest)
+			http.Error(
+				w,
+				"Product ID is required",
+				http.StatusBadRequest,
+			)
 			return
 		}
 
@@ -99,7 +167,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 				itemTotal := float64(requestedItem.Quantity) * unitPrice
 
 				item := models.SaleItem{
-					ID: GetNextSaleItemID() + len(transactionItems),
+					ID:          GetNextSaleItemID() + len(transactionItems),
 					SaleID:      saleID,
 					ProductID:   product.ID,
 					ProductName: product.Name,
@@ -108,7 +176,10 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 					Total:       itemTotal,
 				}
 
-				transactionItems = append(transactionItems, item)
+				transactionItems = append(
+					transactionItems,
+					item,
+				)
 
 				total += itemTotal
 
@@ -117,13 +188,58 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if !productFound {
-			http.Error(w, "Product not found", http.StatusNotFound)
+			http.Error(
+				w,
+				"Product not found",
+				http.StatusNotFound,
+			)
 			return
 		}
 	}
 
-	// Now that every item has passed validation,
-	// reduce the stock.
+	// =========================
+	// PAYMENT VALIDATION
+	// =========================
+
+	// IMPORTANT:
+	// Payment must be validated BEFORE stock is changed.
+
+	amountPaid := request.AmountPaid
+
+	if amountPaid < 0 {
+		http.Error(
+			w,
+			"Amount paid cannot be negative",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	if amountPaid > total {
+		http.Error(
+			w,
+			"Amount paid cannot be greater than total",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	remainingAmount := total - amountPaid
+
+	paymentStatus := "unpaid"
+
+	if remainingAmount == 0 {
+		paymentStatus = "paid"
+	} else if amountPaid > 0 {
+		paymentStatus = "partially-paid"
+	}
+
+	// =========================
+	// REDUCE STOCK
+	// =========================
+
+	// At this point all validation has passed.
+
 	for _, item := range transactionItems {
 
 		for i := range Products {
@@ -140,41 +256,107 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 					ID:            len(StockMovements) + 1,
 					ProductID:     Products[i].ID,
 					Type:          "sale",
-					Quantity:      item.Quantity,
+					Quantity:     item.Quantity,
 					PreviousStock: previousStock,
 					NewStock:      newStock,
 					Reason:        "Product sold",
 				}
 
-				StockMovements = append(StockMovements, movement)
+				StockMovements = append(
+					StockMovements,
+					movement,
+				)
 
 				break
 			}
 		}
 	}
 
-	// Save the sale transaction.
+	// =========================
+	// CREATE SALE TRANSACTION
+	// =========================
+
 	sale := models.SaleTransaction{
-		ID:            saleID,
-		CustomerID:    request.CustomerID,
-		Total:         total,
-		PaymentMethod: request.PaymentMethod,
-		PaymentStatus: "paid",
-		Date:          time.Now().Format(time.RFC3339),
+		ID:              saleID,
+		CustomerID:      request.CustomerID,
+		Total:           total,
+		AmountPaid:      amountPaid,
+		RemainingAmount: remainingAmount,
+		PaymentMethod:   request.PaymentMethod,
+		PaymentStatus:   paymentStatus,
+		DueDate:         request.DueDate,
+		Date:            time.Now().Format(time.RFC3339),
 	}
 
-	SaleTransactions = append(SaleTransactions, sale)
+	SaleTransactions = append(
+		SaleTransactions,
+		sale,
+	)
 
-	// Save the sale items.
+	// =========================
+	// SAVE SALE ITEMS
+	// =========================
+
 	for _, item := range transactionItems {
-		SaleItems = append(SaleItems, item)
+		SaleItems = append(
+			SaleItems,
+			item,
+		)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
+	// =========================
+	// CREATE CUSTOMER DEBT
+	// =========================
+
+	// A debt is created only when:
+	// 1. The payment method is credit
+	// 2. There is still an unpaid amount
+
+	if paymentStatus != "paid" &&
+		request.PaymentMethod == "credit" {
+
+		debt := models.Debt{
+			ID:              GetNextDebtID(),
+			CustomerID:      request.CustomerID,
+			Description:     "Sale #" + fmt.Sprint(sale.ID),
+			TotalAmount:     total,
+			AmountPaid:      amountPaid,
+			RemainingAmount: remainingAmount,
+			DueDate:         request.DueDate,
+			Status:          paymentStatus,
+			CreatedAt:       time.Now().Format(time.RFC3339),
+		}
+
+		Debts = append(
+			Debts,
+			debt,
+		)
+	}
+
+	// =========================
+	// SEND RESPONSE
+	// =========================
+
+	w.Header().Set(
+		"Content-Type",
+		"application/json",
+	)
+
 	w.WriteHeader(http.StatusCreated)
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"sale":  sale,
-		"items": transactionItems,
-	})
+	json.NewEncoder(w).Encode(
+		map[string]interface{}{
+			"sale":  sale,
+			"items": transactionItems,
+		},
+	)
 }
+
+
+
+
+
+
+
+
+

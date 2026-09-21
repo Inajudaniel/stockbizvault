@@ -1,12 +1,15 @@
 package models
 
 type SaleTransaction struct {
-	ID            int     `json:"id"`
-	CustomerID    int     `json:"customerId"`
-	Total         float64 `json:"total"`
-	PaymentMethod string  `json:"paymentMethod"`
-	PaymentStatus string  `json:"paymentStatus"`
-	Date          string  `json:"date"`
+	ID              int     `json:"id"`
+	CustomerID      int     `json:"customerId"`
+	Total           float64 `json:"total"`
+	AmountPaid      float64 `json:"amountPaid"`
+	RemainingAmount float64 `json:"remainingAmount"`
+	PaymentMethod   string  `json:"paymentMethod"`
+	PaymentStatus   string  `json:"paymentStatus"`
+	DueDate         string  `json:"dueDate"`
+	Date            string  `json:"date"`
 }
 
 type SaleItem struct {
@@ -22,5 +25,7 @@ type SaleItem struct {
 type SaleTransactionRequest struct {
 	CustomerID    int        `json:"customerId"`
 	PaymentMethod string     `json:"paymentMethod"`
+	AmountPaid    float64    `json:"amountPaid"`
+	DueDate       string     `json:"dueDate"`
 	Items         []SaleItem `json:"items"`
 }
