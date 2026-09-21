@@ -281,6 +281,24 @@ func main() {
 	})
 
 	// =========================
+	// CREDIT SALE ROUTES
+	// =========================
+
+	// POST /api/credit-sales
+	http.HandleFunc("/api/credit-sales", func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method == http.MethodPost {
+			handlers.CreateCreditSale(w, r)
+			return
+		}
+
+		http.Error(
+			w,
+			"Method not allowed",
+			http.StatusMethodNotAllowed,
+		)
+	})
+	// =========================
 	// DEBT ROUTES
 	// =========================
 
