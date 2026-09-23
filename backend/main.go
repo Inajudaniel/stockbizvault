@@ -177,6 +177,11 @@ func main() {
 			return
 		}
 
+		if r.Method == http.MethodGet {
+			handlers.GetSaleTransactions(w, r)
+			return
+		}
+
 		http.Error(
 			w,
 			"Method not allowed",

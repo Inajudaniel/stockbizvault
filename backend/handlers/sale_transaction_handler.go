@@ -256,7 +256,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 					ID:            len(StockMovements) + 1,
 					ProductID:     Products[i].ID,
 					Type:          "sale",
-					Quantity:     item.Quantity,
+					Quantity:      item.Quantity,
 					PreviousStock: previousStock,
 					NewStock:      newStock,
 					Reason:        "Product sold",
@@ -352,11 +352,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 	)
 }
 
-
-
-
-
-
-
-
-
+func GetSaleTransactions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(SaleTransactions)
+}
