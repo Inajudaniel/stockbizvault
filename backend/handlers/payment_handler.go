@@ -129,6 +129,19 @@ func CreatePayment(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			for customerIndex := range Customers {
+				if Customers[customerIndex].ID == payment.CustomerID {
+
+					Customers[customerIndex].Balance -= payment.Amount
+
+					if Customers[customerIndex].Balance < 0 {
+						Customers[customerIndex].Balance = 0
+					}
+
+					break
+				}
+			}
+
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
 

@@ -335,6 +335,12 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 			debt,
 		)
 	}
+	for i := range Customers {
+		if Customers[i].ID == request.CustomerID {
+			Customers[i].Balance += remainingAmount
+			break
+		}
+	}
 
 	// =========================
 	// SEND RESPONSE
