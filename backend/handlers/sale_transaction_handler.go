@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"stockbizvault/models"
@@ -355,4 +357,52 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 func GetSaleTransactions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(SaleTransactions)
+}
+
+func GetSaleTransaction(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/sale-transactions/")
+	idText := strings.TrimSuffix(path, "/")
+
+	id, err := strconv.Atoi(idText)
+	if err != nil {
+		http.Error(
+			w,
+			"Invalid sale transaction ID",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	for _, sale := range SaleTransactions {
+		if sale.ID == id {
+
+			items := []models.SaleItem{}
+
+			for _, item := range SaleItems {
+				if item.SaleID == id {
+					items = append(items, item)
+				}
+			}
+
+			w.Header().Set(
+				"Content-Type",
+				"application/json",
+			)
+
+			json.NewEncoder(w).Encode(
+				map[string]interface{}{
+					"sale":  sale,
+					"items": items,
+				},
+			)
+
+			return
+		}
+	}
+
+	http.Error(
+		w,
+		"Sale transaction not found",
+		http.StatusNotFound,
+	)
 }

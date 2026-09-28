@@ -188,6 +188,26 @@ func main() {
 			http.StatusMethodNotAllowed,
 		)
 	})
+
+	// =========================
+	// SINGLE SALE TRANSACTION ROUTE
+	// =========================
+
+	// GET /api/sale-transactions/:id
+	http.HandleFunc("/api/sale-transactions/", func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method == http.MethodGet {
+			handlers.GetSaleTransaction(w, r)
+			return
+		}
+
+		http.Error(
+			w,
+			"Method not allowed",
+			http.StatusMethodNotAllowed,
+		)
+	})
+
 	// =========================
 	// DASHBOARD ROUTE
 	// =========================
