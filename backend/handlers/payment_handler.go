@@ -118,6 +118,16 @@ func CreatePayment(w http.ResponseWriter, r *http.Request) {
 			} else {
 				Debts[i].Status = "partially-paid"
 			}
+			for saleIndex := range SaleTransactions {
+				if SaleTransactions[saleIndex].ID == Debts[i].SaleID {
+
+					SaleTransactions[saleIndex].AmountPaid = Debts[i].AmountPaid
+					SaleTransactions[saleIndex].RemainingAmount = Debts[i].RemainingAmount
+					SaleTransactions[saleIndex].PaymentStatus = Debts[i].Status
+
+					break
+				}
+			}
 
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)

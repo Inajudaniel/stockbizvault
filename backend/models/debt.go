@@ -1,9 +1,9 @@
 package models
 
-// Debt represents money a customer owes from a credit transaction.
 type Debt struct {
 	ID              int     `json:"id"`
 	CustomerID      int     `json:"customerId"`
+	SaleID          int     `json:"saleId"`
 	Description     string  `json:"description"`
 	TotalAmount     float64 `json:"totalAmount"`
 	AmountPaid      float64 `json:"amountPaid"`

@@ -320,6 +320,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 		debt := models.Debt{
 			ID:              GetNextDebtID(),
 			CustomerID:      request.CustomerID,
+			SaleID:          sale.ID,
 			Description:     "Sale #" + fmt.Sprint(sale.ID),
 			TotalAmount:     total,
 			AmountPaid:      amountPaid,
