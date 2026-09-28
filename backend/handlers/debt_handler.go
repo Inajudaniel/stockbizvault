@@ -136,3 +136,74 @@ func GetCustomerDebts(w http.ResponseWriter, r *http.Request) {
 
 	json.NewEncoder(w).Encode(customerDebts)
 }
+
+// GetCustomerDebtSummary returns a summary of one customer's debts.
+func GetCustomerDebtSummary(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/customers/")
+	path = strings.TrimSuffix(path, "/debt-summary")
+
+	customerID, err := strconv.Atoi(path)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Invalid customer ID",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	// Make sure the customer exists.
+	customerExists := false
+
+	for _, customer := range Customers {
+		if customer.ID == customerID {
+			customerExists = true
+			break
+		}
+	}
+
+	if !customerExists {
+		http.Error(
+			w,
+			"Customer not found",
+			http.StatusNotFound,
+		)
+		return
+	}
+
+	var totalDebt float64
+	var totalPaid float64
+	var outstandingBalance float64
+	var activeDebts int
+	var paidDebts int
+
+	for _, debt := range Debts {
+		if debt.CustomerID != customerID {
+			continue
+		}
+
+		totalDebt += debt.TotalAmount
+		totalPaid += debt.AmountPaid
+		outstandingBalance += debt.RemainingAmount
+
+		if debt.Status == "paid" {
+			paidDebts++
+		} else {
+			activeDebts++
+		}
+	}
+
+	summary := map[string]interface{}{
+		"customerId":         customerID,
+		"totalDebt":          totalDebt,
+		"totalPaid":          totalPaid,
+		"outstandingBalance": outstandingBalance,
+		"activeDebts":        activeDebts,
+		"paidDebts":          paidDebts,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	json.NewEncoder(w).Encode(summary)
+}

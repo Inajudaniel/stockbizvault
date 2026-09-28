@@ -262,6 +262,24 @@ func main() {
 	http.HandleFunc("/api/customers/", func(w http.ResponseWriter, r *http.Request) {
 
 		// =========================
+		// CUSTOMER DEBT SUMMARY
+		// =========================
+
+		if strings.HasSuffix(r.URL.Path, "/debt-summary") {
+
+			if r.Method == http.MethodGet {
+				handlers.GetCustomerDebtSummary(w, r)
+				return
+			}
+
+			http.Error(
+				w,
+				"Method not allowed",
+				http.StatusMethodNotAllowed,
+			)
+			return
+		}
+		// =========================
 		// CUSTOMER DEBT ROUTES
 		// =========================
 
