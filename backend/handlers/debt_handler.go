@@ -87,6 +87,14 @@ func CreateDebt(w http.ResponseWriter, r *http.Request) {
 
 	Debts = append(Debts, debt)
 
+	// Add the outstanding debt to the customer's balance.
+	for i := range Customers {
+		if Customers[i].ID == debt.CustomerID {
+			Customers[i].Balance += debt.RemainingAmount
+			break
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 
