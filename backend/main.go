@@ -4,11 +4,22 @@ import (
 	"net/http"
 	"strings"
 
+	"stockbizvault/database"
 	"stockbizvault/handlers"
+
 )
 
 func main() {
 
+        // =========================
+        // DATABASE CONNECTION
+        // =========================
+
+        if err := database.Connect(); err != nil {
+                panic(err)
+        }
+
+        
 	// =========================
 	// HOME ROUTE
 	// =========================
