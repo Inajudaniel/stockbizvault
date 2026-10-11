@@ -8,408 +8,485 @@ import (
 	"strings"
 	"time"
 
+	"stockbizvault/database"
 	"stockbizvault/models"
+
+	"github.com/jackc/pgx/v5"
 )
 
-var SaleTransactions = []models.SaleTransaction{}
-var SaleItems = []models.SaleItem{}
-
-func GetNextSaleTransactionID() int {
-	nextID := 1
-
-	for _, sale := range SaleTransactions {
-		if sale.ID >= nextID {
-			nextID = sale.ID + 1
-		}
-	}
-
-	return nextID
-}
-
-func GetNextSaleItemID() int {
-	nextID := 1
-
-	for _, item := range SaleItems {
-		if item.ID >= nextID {
-			nextID = item.ID + 1
-		}
-	}
-
-	return nextID
-}
-
+// CreateSaleTransaction saves a sale and all related changes atomically.
 func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 	var request models.SaleTransactionRequest
 
-	err := json.NewDecoder(r.Body).Decode(&request)
-	if err != nil {
-		http.Error(
-			w,
-			"Invalid sale transaction data",
-			http.StatusBadRequest,
-		)
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, "Invalid sale transaction data", http.StatusBadRequest)
 		return
 	}
-
-	// =========================
-	// BASIC VALIDATION
-	// =========================
 
 	if len(request.Items) == 0 {
-		http.Error(
-			w,
-			"At least one product is required",
-			http.StatusBadRequest,
-		)
+		http.Error(w, "At least one product is required", http.StatusBadRequest)
 		return
 	}
 
-	if request.PaymentMethod == "" {
-		http.Error(
-			w,
-			"Payment method is required",
-			http.StatusBadRequest,
-		)
+	if strings.TrimSpace(request.PaymentMethod) == "" {
+		http.Error(w, "Payment method is required", http.StatusBadRequest)
 		return
 	}
 
-	// =========================
-	// CREDIT SALE VALIDATION
-	// =========================
+	isCredit := request.PaymentMethod == "credit"
 
-	if request.PaymentMethod == "credit" && request.CustomerID <= 0 {
-		http.Error(
-			w,
-			"Customer ID is required for credit sales",
-			http.StatusBadRequest,
-		)
-		return
-	}
-
-	if request.PaymentMethod == "credit" {
-		customerExists := false
-
-		for _, customer := range Customers {
-			if customer.ID == request.CustomerID {
-				customerExists = true
-				break
-			}
-		}
-
-		if !customerExists {
-			http.Error(
-				w,
-				"Customer not found",
-				http.StatusNotFound,
-			)
+	if isCredit {
+		if request.CustomerID <= 0 {
+			http.Error(w, "Customer ID is required for credit sales", http.StatusBadRequest)
 			return
 		}
 
 		if request.DueDate == "" {
-			http.Error(
-				w,
-				"Due date is required for credit sales",
-				http.StatusBadRequest,
-			)
+			http.Error(w, "Due date is required for credit sales", http.StatusBadRequest)
+			return
+		}
+
+		if _, err := time.Parse("2006-01-02", request.DueDate); err != nil {
+			http.Error(w, "Invalid due date. Use YYYY-MM-DD", http.StatusBadRequest)
 			return
 		}
 	}
 
-	// =========================
-	// CALCULATE SALE
-	// =========================
+	ctx := r.Context()
 
-	saleID := GetNextSaleTransactionID()
+	tx, err := database.DB.Begin(ctx)
+	if err != nil {
+		http.Error(w, "Failed to start sale transaction", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	// Check and lock the customer for credit sales.
+	if isCredit {
+		var customerID int
+
+		err = tx.QueryRow(
+			ctx,
+			`SELECT id FROM customers WHERE id = $1 FOR UPDATE`,
+			request.CustomerID,
+		).Scan(&customerID)
+
+		if err != nil {
+			if err == pgx.ErrNoRows {
+				http.Error(w, "Customer not found", http.StatusNotFound)
+			} else {
+				http.Error(w, "Failed to check customer", http.StatusInternalServerError)
+			}
+			return
+		}
+	}
+
+	// Read and lock products. Aggregate quantities so repeated product IDs
+	// cannot bypass the stock check.
+	type productInfo struct {
+		ID           int
+		Name         string
+		SellingPrice float64
+		Stock        int
+		Requested    int
+	}
+
+	products := make(map[int]*productInfo)
+
+	for _, item := range request.Items {
+		if item.ProductID <= 0 {
+			http.Error(w, "Product ID must be greater than zero", http.StatusBadRequest)
+			return
+		}
+
+		if item.Quantity <= 0 {
+			http.Error(w, "Quantity must be greater than zero", http.StatusBadRequest)
+			return
+		}
+
+		product, exists := products[item.ProductID]
+
+		if !exists {
+			product = &productInfo{}
+
+			err = tx.QueryRow(
+				ctx,
+				`SELECT id, name, selling_price, quantity
+				 FROM products
+				 WHERE id = $1
+				 FOR UPDATE`,
+				item.ProductID,
+			).Scan(
+				&product.ID,
+				&product.Name,
+				&product.SellingPrice,
+				&product.Stock,
+			)
+
+			if err != nil {
+				if err == pgx.ErrNoRows {
+					http.Error(w, "Product not found", http.StatusNotFound)
+				} else {
+					http.Error(w, "Failed to retrieve product", http.StatusInternalServerError)
+				}
+				return
+			}
+
+			products[item.ProductID] = product
+		}
+
+		product.Requested += item.Quantity
+	}
+
 	total := 0.0
 
-	transactionItems := []models.SaleItem{}
+	for _, item := range request.Items {
+		product := products[item.ProductID]
 
-	// =========================
-	// VALIDATE ALL PRODUCTS
-	// =========================
-
-	for _, requestedItem := range request.Items {
-
-		if requestedItem.ProductID <= 0 {
+		if product.Requested > product.Stock {
 			http.Error(
 				w,
-				"Product ID is required",
+				"Insufficient stock for product: "+product.Name,
 				http.StatusBadRequest,
 			)
 			return
 		}
 
-		if requestedItem.Quantity <= 0 {
-			http.Error(
-				w,
-				"Quantity must be greater than zero",
-				http.StatusBadRequest,
-			)
-			return
-		}
-
-		productFound := false
-
-		for _, product := range Products {
-
-			if product.ID == requestedItem.ProductID {
-
-				productFound = true
-
-				if requestedItem.Quantity > product.Quantity {
-					http.Error(
-						w,
-						"Insufficient stock for product: "+product.Name,
-						http.StatusBadRequest,
-					)
-					return
-				}
-
-				unitPrice := product.SellingPrice
-				itemTotal := float64(requestedItem.Quantity) * unitPrice
-
-				item := models.SaleItem{
-					ID:          GetNextSaleItemID() + len(transactionItems),
-					SaleID:      saleID,
-					ProductID:   product.ID,
-					ProductName: product.Name,
-					Quantity:    requestedItem.Quantity,
-					UnitPrice:   unitPrice,
-					Total:       itemTotal,
-				}
-
-				transactionItems = append(
-					transactionItems,
-					item,
-				)
-
-				total += itemTotal
-
-				break
-			}
-		}
-
-		if !productFound {
-			http.Error(
-				w,
-				"Product not found",
-				http.StatusNotFound,
-			)
-			return
-		}
+		total += float64(item.Quantity) * product.SellingPrice
 	}
-
-	// =========================
-	// PAYMENT VALIDATION
-	// =========================
-
-	// IMPORTANT:
-	// Payment must be validated BEFORE stock is changed.
 
 	amountPaid := request.AmountPaid
 
 	if amountPaid < 0 {
-		http.Error(
-			w,
-			"Amount paid cannot be negative",
-			http.StatusBadRequest,
-		)
+		http.Error(w, "Amount paid cannot be negative", http.StatusBadRequest)
 		return
 	}
 
 	if amountPaid > total {
-		http.Error(
-			w,
-			"Amount paid cannot be greater than total",
-			http.StatusBadRequest,
-		)
+		http.Error(w, "Amount paid cannot be greater than total", http.StatusBadRequest)
 		return
 	}
 
-	remainingAmount := total - amountPaid
+	remaining := total - amountPaid
 
-	paymentStatus := "unpaid"
-
-	if remainingAmount == 0 {
-		paymentStatus = "paid"
+	status := "unpaid"
+	if remaining == 0 {
+		status = "paid"
 	} else if amountPaid > 0 {
-		paymentStatus = "partially-paid"
+		status = "partially-paid"
 	}
 
-	// =========================
-	// REDUCE STOCK
-	// =========================
+	// Create the sale transaction.
+	var sale models.SaleTransaction
 
-	// At this point all validation has passed.
-
-	for _, item := range transactionItems {
-
-		for i := range Products {
-
-			if Products[i].ID == item.ProductID {
-
-				previousStock := Products[i].Quantity
-
-				Products[i].Quantity -= item.Quantity
-
-				newStock := Products[i].Quantity
-
-				movement := models.StockMovement{
-					ID:            len(StockMovements) + 1,
-					ProductID:     Products[i].ID,
-					Type:          "sale",
-					Quantity:      item.Quantity,
-					PreviousStock: previousStock,
-					NewStock:      newStock,
-					Reason:        "Product sold",
-				}
-
-				StockMovements = append(
-					StockMovements,
-					movement,
-				)
-
-				break
-			}
-		}
-	}
-
-	// =========================
-	// CREATE SALE TRANSACTION
-	// =========================
-
-	sale := models.SaleTransaction{
-		ID:              saleID,
-		CustomerID:      request.CustomerID,
-		Total:           total,
-		AmountPaid:      amountPaid,
-		RemainingAmount: remainingAmount,
-		PaymentMethod:   request.PaymentMethod,
-		PaymentStatus:   paymentStatus,
-		DueDate:         request.DueDate,
-		Date:            time.Now().Format(time.RFC3339),
-	}
-
-	SaleTransactions = append(
-		SaleTransactions,
-		sale,
+	err = tx.QueryRow(
+		ctx,
+		`INSERT INTO sale_transactions (
+			customer_id, total, amount_paid, remaining_amount,
+			payment_method, payment_status, due_date
+		)
+		VALUES (
+			NULLIF($1, 0), $2, $3, $4, $5, $6,
+			NULLIF($7, '')::date
+		)
+		RETURNING id, COALESCE(customer_id, 0), total, amount_paid,
+			remaining_amount, payment_method, payment_status,
+			COALESCE(TO_CHAR(due_date, 'YYYY-MM-DD'), ''), date`,
+		request.CustomerID,
+		total,
+		amountPaid,
+		remaining,
+		request.PaymentMethod,
+		status,
+		request.DueDate,
+	).Scan(
+		&sale.ID,
+		&sale.CustomerID,
+		&sale.Total,
+		&sale.AmountPaid,
+		&sale.RemainingAmount,
+		&sale.PaymentMethod,
+		&sale.PaymentStatus,
+		&sale.DueDate,
+		&sale.Date,
 	)
 
-	// =========================
-	// SAVE SALE ITEMS
-	// =========================
-
-	for _, item := range transactionItems {
-		SaleItems = append(
-			SaleItems,
-			item,
-		)
+	if err != nil {
+		http.Error(w, "Failed to save sale transaction", http.StatusInternalServerError)
+		return
 	}
 
-	// =========================
-	// CREATE CUSTOMER DEBT
-	// =========================
+	items := make([]models.SaleItem, 0, len(request.Items))
 
-	// A debt is created only when:
-	// 1. The payment method is credit
-	// 2. There is still an unpaid amount
+	// Save each item, update stock, and record its stock movement.
+	for _, requested := range request.Items {
+		product := products[requested.ProductID]
 
-	if paymentStatus != "paid" &&
-		request.PaymentMethod == "credit" {
+		itemTotal := float64(requested.Quantity) * product.SellingPrice
+		previousStock := product.Stock
 
-		debt := models.Debt{
-			ID:              GetNextDebtID(),
-			CustomerID:      request.CustomerID,
-			SaleID:          sale.ID,
-			Description:     "Sale #" + fmt.Sprint(sale.ID),
-			TotalAmount:     total,
-			AmountPaid:      amountPaid,
-			RemainingAmount: remainingAmount,
-			DueDate:         request.DueDate,
-			Status:          paymentStatus,
-			CreatedAt:       time.Now().Format(time.RFC3339),
+		// Update stock in the database.
+		err = tx.QueryRow(
+			ctx,
+			`UPDATE products
+			 SET quantity = quantity - $1
+			 WHERE id = $2
+			 RETURNING quantity`,
+			requested.Quantity,
+			product.ID,
+		).Scan(&product.Stock)
+
+		if err != nil {
+			http.Error(w, "Failed to update product stock", http.StatusInternalServerError)
+			return
 		}
 
-		Debts = append(
-			Debts,
-			debt,
+		newStock := product.Stock
+
+		var item models.SaleItem
+
+		err = tx.QueryRow(
+			ctx,
+			`INSERT INTO sale_items (
+				sale_id, product_id, product_name, quantity, unit_price, total
+			)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING id`,
+			sale.ID,
+			product.ID,
+			product.Name,
+			requested.Quantity,
+			product.SellingPrice,
+			itemTotal,
+		).Scan(&item.ID)
+
+		if err != nil {
+			http.Error(w, "Failed to save sale item", http.StatusInternalServerError)
+			return
+		}
+
+		item.SaleID = sale.ID
+		item.ProductID = product.ID
+		item.ProductName = product.Name
+		item.Quantity = requested.Quantity
+		item.UnitPrice = product.SellingPrice
+		item.Total = itemTotal
+
+		items = append(items, item)
+
+		_, err = tx.Exec(
+			ctx,
+			`INSERT INTO stock_movements (
+				product_id, type, quantity, previous_stock, new_stock, reason
+			)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			product.ID,
+			"sale",
+			requested.Quantity,
+			previousStock,
+			newStock,
+			"Product sold",
 		)
-	}
-	for i := range Customers {
-		if Customers[i].ID == request.CustomerID {
-			Customers[i].Balance += remainingAmount
-			break
+
+		if err != nil {
+			http.Error(w, "Failed to record stock movement", http.StatusInternalServerError)
+			return
 		}
 	}
 
-	// =========================
-	// SEND RESPONSE
-	// =========================
+	// Create a debt only for credit sales with an outstanding balance.
+	if isCredit && remaining > 0 {
+		_, err = tx.Exec(
+			ctx,
+			`INSERT INTO debts (
+				customer_id, sale_id, description, total_amount,
+				amount_paid, remaining_amount, due_date, status
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			request.CustomerID,
+			sale.ID,
+			fmt.Sprintf("Sale #%d", sale.ID),
+			total,
+			amountPaid,
+			remaining,
+			request.DueDate,
+			status,
+		)
 
-	w.Header().Set(
-		"Content-Type",
-		"application/json",
-	)
+		if err != nil {
+			http.Error(w, "Failed to create customer debt", http.StatusInternalServerError)
+			return
+		}
 
+		_, err = tx.Exec(
+			ctx,
+			`UPDATE customers SET balance = balance + $1 WHERE id = $2`,
+			remaining,
+			request.CustomerID,
+		)
+
+		if err != nil {
+			http.Error(w, "Failed to update customer balance", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		http.Error(w, "Failed to complete sale transaction", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 
-	json.NewEncoder(w).Encode(
-		map[string]interface{}{
-			"sale":  sale,
-			"items": transactionItems,
-		},
-	)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"sale":  sale,
+		"items": items,
+	})
 }
 
+// GetSaleTransactions retrieves sale transactions from PostgreSQL.
 func GetSaleTransactions(w http.ResponseWriter, r *http.Request) {
+	rows, err := database.DB.Query(
+		r.Context(),
+		`SELECT id, COALESCE(customer_id, 0), total, amount_paid,
+			remaining_amount, payment_method, payment_status,
+			COALESCE(TO_CHAR(due_date, 'YYYY-MM-DD'), ''), date
+		 FROM sale_transactions
+		 ORDER BY id`,
+	)
+
+	if err != nil {
+		http.Error(w, "Failed to retrieve sale transactions", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	sales := make([]models.SaleTransaction, 0)
+
+	for rows.Next() {
+		var sale models.SaleTransaction
+		var saleDate time.Time
+
+		err = rows.Scan(
+			&sale.ID,
+			&sale.CustomerID,
+			&sale.Total,
+			&sale.AmountPaid,
+			&sale.RemainingAmount,
+			&sale.PaymentMethod,
+			&sale.PaymentStatus,
+			&sale.DueDate,
+			&saleDate,
+		)
+
+		if err != nil {
+			http.Error(w, "Failed to read sale transactions", http.StatusInternalServerError)
+			return
+		}
+
+		sale.Date = saleDate.Format(time.RFC3339)
+		sales = append(sales, sale)
+	}
+
+	if err = rows.Err(); err != nil {
+		http.Error(w, "Failed to read sale transactions", http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(SaleTransactions)
+	json.NewEncoder(w).Encode(sales)
 }
 
+// GetSaleTransaction retrieves one sale and its items by ID.
 func GetSaleTransaction(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/sale-transactions/")
 	idText := strings.TrimSuffix(path, "/")
 
 	id, err := strconv.Atoi(idText)
-	if err != nil {
-		http.Error(
-			w,
-			"Invalid sale transaction ID",
-			http.StatusBadRequest,
-		)
+	if err != nil || id <= 0 {
+		http.Error(w, "Invalid sale transaction ID", http.StatusBadRequest)
 		return
 	}
 
-	for _, sale := range SaleTransactions {
-		if sale.ID == id {
+	var sale models.SaleTransaction
+	var saleDate time.Time
 
-			items := []models.SaleItem{}
+	err = database.DB.QueryRow(
+		r.Context(),
+		`SELECT id, COALESCE(customer_id, 0), total, amount_paid,
+			remaining_amount, payment_method, payment_status,
+			COALESCE(TO_CHAR(due_date, 'YYYY-MM-DD'), ''), date
+		 FROM sale_transactions
+		 WHERE id = $1`,
+		id,
+	).Scan(
+		&sale.ID,
+		&sale.CustomerID,
+		&sale.Total,
+		&sale.AmountPaid,
+		&sale.RemainingAmount,
+		&sale.PaymentMethod,
+		&sale.PaymentStatus,
+		&sale.DueDate,
+		&saleDate,
+	)
 
-			for _, item := range SaleItems {
-				if item.SaleID == id {
-					items = append(items, item)
-				}
-			}
-
-			w.Header().Set(
-				"Content-Type",
-				"application/json",
-			)
-
-			json.NewEncoder(w).Encode(
-				map[string]interface{}{
-					"sale":  sale,
-					"items": items,
-				},
-			)
-
-			return
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			http.Error(w, "Sale transaction not found", http.StatusNotFound)
+		} else {
+			http.Error(w, "Failed to retrieve sale transaction", http.StatusInternalServerError)
 		}
+		return
 	}
 
-	http.Error(
-		w,
-		"Sale transaction not found",
-		http.StatusNotFound,
+	sale.Date = saleDate.Format(time.RFC3339)
+
+	rows, err := database.DB.Query(
+		r.Context(),
+		`SELECT id, sale_id, product_id, product_name, quantity, unit_price, total
+		 FROM sale_items
+		 WHERE sale_id = $1
+		 ORDER BY id`,
+		id,
 	)
+
+	if err != nil {
+		http.Error(w, "Failed to retrieve sale items", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	items := make([]models.SaleItem, 0)
+
+	for rows.Next() {
+		var item models.SaleItem
+
+		if err := rows.Scan(
+			&item.ID,
+			&item.SaleID,
+			&item.ProductID,
+			&item.ProductName,
+			&item.Quantity,
+			&item.UnitPrice,
+			&item.Total,
+		); err != nil {
+			http.Error(w, "Failed to read sale items", http.StatusInternalServerError)
+			return
+		}
+
+		items = append(items, item)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(w, "Failed to read sale items", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"sale":  sale,
+		"items": items,
+	})
 }

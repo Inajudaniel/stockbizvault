@@ -3,6 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+
+	"stockbizvault/database"
 )
 
 // Dashboard represents summary information about the business.
@@ -16,59 +18,64 @@ type Dashboard struct {
 	GrossProfit      float64 `json:"grossProfit"`
 }
 
-// GetDashboard returns business summary information.
+// GetDashboard returns business summary information from PostgreSQL.
 func GetDashboard(w http.ResponseWriter, r *http.Request) {
+	var dashboard Dashboard
 
-	totalStock := 0
-	lowStockProducts := 0
-
-	for _, product := range Products {
-
-		totalStock += product.Quantity
-
-		if product.Quantity <= product.MinimumStock {
-			lowStockProducts++
-		}
-	}
-
-	totalSales := len(Sales)
-
-	totalRevenue := 0.0
-	totalCostOfGoods := 0.0
-
-	for _, sale := range Sales {
-
-		totalRevenue += sale.Total
-
-		for _, product := range Products {
-
-			if product.ID == sale.ProductID {
-
-				totalCostOfGoods +=
-					float64(sale.Quantity) *
-						product.PurchasePrice
-
-				break
-			}
-		}
-	}
-
-	grossProfit := totalRevenue - totalCostOfGoods
-
-	dashboard := Dashboard{
-		TotalProducts:    len(Products),
-		TotalStock:       totalStock,
-		LowStockProducts: lowStockProducts,
-		TotalSales:       totalSales,
-		TotalRevenue:     totalRevenue,
-		TotalCostOfGoods: totalCostOfGoods,
-		GrossProfit:      grossProfit,
-	}
-
-	w.Header().Set(
-		"Content-Type",
-		"application/json",
+	err := database.DB.QueryRow(
+		r.Context(),
+		`SELECT
+			COUNT(*),
+			COALESCE(SUM(quantity), 0),
+			COUNT(*) FILTER (WHERE quantity <= minimum_stock)
+		FROM products`,
+	).Scan(
+		&dashboard.TotalProducts,
+		&dashboard.TotalStock,
+		&dashboard.LowStockProducts,
 	)
 
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to get product dashboard data",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	err = database.DB.QueryRow(
+		r.Context(),
+		`SELECT
+			COUNT(DISTINCT st.id),
+			COALESCE(SUM(si.total), 0),
+			COALESCE(
+				SUM(
+					CAST(si.quantity AS NUMERIC) * p.purchase_price
+				),
+				0
+			)
+		FROM sale_transactions st
+		LEFT JOIN sale_items si ON si.sale_id = st.id
+		LEFT JOIN products p ON p.id = si.product_id`,
+	).Scan(
+		&dashboard.TotalSales,
+		&dashboard.TotalRevenue,
+		&dashboard.TotalCostOfGoods,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to get sales dashboard data",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	dashboard.GrossProfit =
+		dashboard.TotalRevenue - dashboard.TotalCostOfGoods
+
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(dashboard)
 }

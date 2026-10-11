@@ -2,19 +2,16 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"stockbizvault/database"
 	"stockbizvault/models"
 )
 
-// Temporary sales storage.
-// Later, this will be replaced with PostgreSQL.
-var Sales = []models.Sale{}
-
-// CreateSale creates a sale and reduces product stock.
+// CreateSale creates a simple sale and reduces product stock.
 func CreateSale(w http.ResponseWriter, r *http.Request) {
 
 	var saleRequest models.SaleRequest
@@ -48,93 +45,270 @@ func CreateSale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Find the product.
-	for i := range Products {
+	// Start a database transaction.
+	tx, err := database.DB.Begin(r.Context())
 
-		if Products[i].ID == saleRequest.ProductID {
-
-			// Check available stock.
-			if saleRequest.Quantity > Products[i].Quantity {
-				http.Error(
-					w,
-					"Insufficient stock",
-					http.StatusBadRequest,
-				)
-				return
-			}
-
-			// Save the previous stock quantity.
-			previousStock := Products[i].Quantity
-
-			// Reduce product stock.
-			Products[i].Quantity -= saleRequest.Quantity
-
-			// Save the new stock quantity.
-			newStock := Products[i].Quantity
-
-			// Calculate total sale amount.
-			total := float64(saleRequest.Quantity) *
-				Products[i].SellingPrice
-
-			// Create the sale record.
-			newSale := models.Sale{
-				ID:          len(Sales) + 1,
-				ProductID:   Products[i].ID,
-				ProductName: Products[i].Name,
-				Quantity:    saleRequest.Quantity,
-				UnitPrice:   Products[i].SellingPrice,
-				Total:       total,
-				Date:        time.Now().Format(time.RFC3339),
-			}
-
-			// Save the sale.
-			Sales = append(Sales, newSale)
-
-			// Record the stock movement.
-			movement := models.StockMovement{
-				ID:            len(StockMovements) + 1,
-				ProductID:     Products[i].ID,
-				Type:          "sale",
-				Quantity:      saleRequest.Quantity,
-				PreviousStock: previousStock,
-				NewStock:      newStock,
-				Reason:        "Product sold",
-			}
-
-			StockMovements = append(
-				StockMovements,
-				movement,
-			)
-
-			w.Header().Set(
-				"Content-Type",
-				"application/json",
-			)
-
-			w.WriteHeader(http.StatusCreated)
-
-			json.NewEncoder(w).Encode(newSale)
-
-			return
-		}
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to start sale transaction",
+			http.StatusInternalServerError,
+		)
+		return
 	}
 
-	http.Error(
-		w,
-		"Product not found",
-		http.StatusNotFound,
-	)
-}
+	defer tx.Rollback(r.Context())
 
-// GetSales returns all sales.
-func GetSales(w http.ResponseWriter, r *http.Request) {
+	// Get the product and lock its row.
+	var product models.Product
+
+	err = tx.QueryRow(
+		r.Context(),
+		`SELECT
+			id,
+			name,
+			selling_price,
+			purchase_price,
+			quantity
+		FROM products
+		WHERE id = $1
+		FOR UPDATE`,
+		saleRequest.ProductID,
+	).Scan(
+		&product.ID,
+		&product.Name,
+		&product.SellingPrice,
+		&product.PurchasePrice,
+		&product.Quantity,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Product not found",
+			http.StatusNotFound,
+		)
+		return
+	}
+
+	// Check available stock.
+	if saleRequest.Quantity > product.Quantity {
+		http.Error(
+			w,
+			"Insufficient stock",
+			http.StatusBadRequest,
+		)
+		return
+	}
+
+	previousStock := product.Quantity
+	newStock := previousStock - saleRequest.Quantity
+
+	total := float64(saleRequest.Quantity) * product.SellingPrice
+
+	// Create the sale transaction.
+	var saleID int
+
+	err = tx.QueryRow(
+		r.Context(),
+		`INSERT INTO sale_transactions (
+			total,
+			amount_paid,
+			remaining_amount,
+			payment_method,
+			payment_status,
+			date
+		)
+		VALUES ($1, $1, 0, 'cash', 'paid', $2)
+		RETURNING id`,
+		total,
+		time.Now(),
+	).Scan(&saleID)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to save sale",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	// Create the sale item.
+	_, err = tx.Exec(
+		r.Context(),
+		`INSERT INTO sale_items (
+			sale_id,
+			product_id,
+			product_name,
+			quantity,
+			unit_price,
+			total
+		)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		saleID,
+		product.ID,
+		product.Name,
+		saleRequest.Quantity,
+		product.SellingPrice,
+		total,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to save sale item",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	// Reduce product stock.
+	_, err = tx.Exec(
+		r.Context(),
+		`UPDATE products
+		SET quantity = $1
+		WHERE id = $2`,
+		newStock,
+		product.ID,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to update product stock",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	// Record stock movement.
+	_, err = tx.Exec(
+		r.Context(),
+		`INSERT INTO stock_movements (
+			product_id,
+			type,
+			quantity,
+			previous_stock,
+			new_stock,
+			reason
+		)
+		VALUES ($1, 'sale', $2, $3, $4, $5)`,
+		product.ID,
+		saleRequest.Quantity,
+		previousStock,
+		newStock,
+		"Product sold",
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to record stock movement",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	// Complete the whole sale transaction.
+	err = tx.Commit(r.Context())
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to complete sale",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	sale := models.Sale{
+		ID:          saleID,
+		ProductID:   product.ID,
+		ProductName: product.Name,
+		Quantity:    saleRequest.Quantity,
+		UnitPrice:   product.SellingPrice,
+		Total:       total,
+		Date:        time.Now().Format(time.RFC3339),
+	}
 
 	w.Header().Set(
 		"Content-Type",
 		"application/json",
 	)
 
-	json.NewEncoder(w).Encode(Sales)
+	w.WriteHeader(http.StatusCreated)
+
+	json.NewEncoder(w).Encode(sale)
+}
+
+// GetSales returns all simple sales from PostgreSQL.
+func GetSales(w http.ResponseWriter, r *http.Request) {
+
+	rows, err := database.DB.Query(
+		r.Context(),
+		`SELECT
+			st.id,
+			si.product_id,
+			si.product_name,
+			si.quantity,
+			si.unit_price,
+			si.total,
+			st.date
+		FROM sale_transactions st
+		INNER JOIN sale_items si
+			ON si.sale_id = st.id
+		ORDER BY st.id`,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to get sales",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	defer rows.Close()
+
+	sales := make([]models.Sale, 0)
+
+	for rows.Next() {
+
+		var sale models.Sale
+		var saleDate time.Time
+
+		err := rows.Scan(
+			&sale.ID,
+			&sale.ProductID,
+			&sale.ProductName,
+			&sale.Quantity,
+			&sale.UnitPrice,
+			&sale.Total,
+			&saleDate,
+		)
+
+		if err != nil {
+			http.Error(
+				w,
+				"Failed to read sales",
+				http.StatusInternalServerError,
+			)
+			return
+		}
+
+		sale.Date = saleDate.Format(time.RFC3339)
+
+		sales = append(sales, sale)
+	}
+
+	w.Header().Set(
+		"Content-Type",
+		"application/json",
+	)
+
+	json.NewEncoder(w).Encode(sales)
 }
 
 // GetSale returns one sale by ID.
@@ -145,9 +319,7 @@ func GetSale(w http.ResponseWriter, r *http.Request) {
 		"/api/sales/",
 	)
 
-	var saleID int
-
-	_, err := fmt.Sscanf(idText, "%d", &saleID)
+	saleID, err := strconv.Atoi(idText)
 
 	if err != nil {
 		http.Error(
@@ -158,23 +330,50 @@ func GetSale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, sale := range Sales {
+	var sale models.Sale
+	var saleDate time.Time
 
-		if sale.ID == saleID {
+	err = database.DB.QueryRow(
+		r.Context(),
+		`SELECT
+			st.id,
+			si.product_id,
+			si.product_name,
+			si.quantity,
+			si.unit_price,
+			si.total,
+			st.date
+		FROM sale_transactions st
+		INNER JOIN sale_items si
+			ON si.sale_id = st.id
+		WHERE st.id = $1
+		LIMIT 1`,
+		saleID,
+	).Scan(
+		&sale.ID,
+		&sale.ProductID,
+		&sale.ProductName,
+		&sale.Quantity,
+		&sale.UnitPrice,
+		&sale.Total,
+		&saleDate,
+	)
 
-			w.Header().Set(
-				"Content-Type",
-				"application/json",
-			)
-
-			json.NewEncoder(w).Encode(sale)
-			return
-		}
+	if err != nil {
+		http.Error(
+			w,
+			"Sale not found",
+			http.StatusNotFound,
+		)
+		return
 	}
 
-	http.Error(
-		w,
-		"Sale not found",
-		http.StatusNotFound,
+	sale.Date = saleDate.Format(time.RFC3339)
+
+	w.Header().Set(
+		"Content-Type",
+		"application/json",
 	)
+
+	json.NewEncoder(w).Encode(sale)
 }
