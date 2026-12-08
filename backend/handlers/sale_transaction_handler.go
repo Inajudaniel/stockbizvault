@@ -81,14 +81,16 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Read and lock products. Aggregate quantities so repeated product IDs
-	// cannot bypass the stock check.
+	// Read and lock products.
+	// Aggregate quantities to prevent repeated product IDs
+	// from bypassing the stock check.
 	type productInfo struct {
-		ID           int
-		Name         string
-		SellingPrice float64
-		Stock        int
-		Requested    int
+		ID            int
+		Name          string
+		SellingPrice  float64
+		PurchasePrice float64
+		Stock         int
+		Requested     int
 	}
 
 	products := make(map[int]*productInfo)
@@ -111,7 +113,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 
 			err = tx.QueryRow(
 				ctx,
-				`SELECT id, name, selling_price, quantity
+				`SELECT id, name, selling_price, purchase_price, quantity
 				 FROM products
 				 WHERE id = $1
 				 FOR UPDATE`,
@@ -120,6 +122,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 				&product.ID,
 				&product.Name,
 				&product.SellingPrice,
+				&product.PurchasePrice,
 				&product.Stock,
 			)
 
@@ -170,6 +173,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 	remaining := total - amountPaid
 
 	status := "unpaid"
+
 	if remaining == 0 {
 		status = "paid"
 	} else if amountPaid > 0 {
@@ -218,7 +222,7 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]models.SaleItem, 0, len(request.Items))
 
-	// Save each item, update stock, and record its stock movement.
+	// Save each item, update stock, and record stock movement.
 	for _, requested := range request.Items {
 		product := products[requested.ProductID]
 
@@ -243,20 +247,28 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 
 		newStock := product.Stock
 
+		// Create the sale item and save its historical purchase cost.
 		var item models.SaleItem
 
 		err = tx.QueryRow(
 			ctx,
 			`INSERT INTO sale_items (
-				sale_id, product_id, product_name, quantity, unit_price, total
+				sale_id,
+				product_id,
+				product_name,
+				quantity,
+				unit_price,
+				unit_cost,
+				total
 			)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			RETURNING id`,
 			sale.ID,
 			product.ID,
 			product.Name,
 			requested.Quantity,
 			product.SellingPrice,
+			product.PurchasePrice,
 			itemTotal,
 		).Scan(&item.ID)
 
@@ -270,10 +282,12 @@ func CreateSaleTransaction(w http.ResponseWriter, r *http.Request) {
 		item.ProductName = product.Name
 		item.Quantity = requested.Quantity
 		item.UnitPrice = product.SellingPrice
+		item.UnitCost = product.PurchasePrice
 		item.Total = itemTotal
 
 		items = append(items, item)
 
+		// Record stock movement.
 		_, err = tx.Exec(
 			ctx,
 			`INSERT INTO stock_movements (
@@ -445,7 +459,8 @@ func GetSaleTransaction(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := database.DB.Query(
 		r.Context(),
-		`SELECT id, sale_id, product_id, product_name, quantity, unit_price, total
+		`SELECT id, sale_id, product_id, product_name, quantity,
+			unit_price, COALESCE(unit_cost, 0), total
 		 FROM sale_items
 		 WHERE sale_id = $1
 		 ORDER BY id`,
@@ -470,6 +485,7 @@ func GetSaleTransaction(w http.ResponseWriter, r *http.Request) {
 			&item.ProductName,
 			&item.Quantity,
 			&item.UnitPrice,
+			&item.UnitCost,
 			&item.Total,
 		); err != nil {
 			http.Error(w, "Failed to read sale items", http.StatusInternalServerError)

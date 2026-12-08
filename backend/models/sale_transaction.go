@@ -19,6 +19,7 @@ type SaleItem struct {
 	ProductName string  `json:"productName"`
 	Quantity    int     `json:"quantity"`
 	UnitPrice   float64 `json:"unitPrice"`
+	UnitCost    float64 `json:"unitCost"`
 	Total       float64 `json:"total"`
 }
 

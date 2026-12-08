@@ -224,20 +224,22 @@ func CreateCreditSale(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRow(
 		r.Context(),
 		`INSERT INTO sale_items (
-			sale_id,
-			product_id,
-			product_name,
-			quantity,
-			unit_price,
-			total
-		)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id`,
+        sale_id,
+        product_id,
+        product_name,
+        quantity,
+        unit_price,
+        unit_cost,
+        total
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    RETURNING id`,
 		saleID,
 		product.ID,
 		product.Name,
 		request.Quantity,
 		unitPrice,
+		product.PurchasePrice,
 		total,
 	).Scan(&saleItemID)
 
@@ -245,65 +247,6 @@ func CreateCreditSale(w http.ResponseWriter, r *http.Request) {
 		http.Error(
 			w,
 			"Failed to create sale item",
-			http.StatusInternalServerError,
-		)
-		return
-	}
-
-	// =========================
-	// REDUCE STOCK
-	// =========================
-
-	_, err = tx.Exec(
-		r.Context(),
-		`UPDATE products
-		SET quantity = $1
-		WHERE id = $2`,
-		newStock,
-		product.ID,
-	)
-
-	if err != nil {
-		http.Error(
-			w,
-			"Failed to update product stock",
-			http.StatusInternalServerError,
-		)
-		return
-	}
-
-	// =========================
-	// RECORD STOCK MOVEMENT
-	// =========================
-
-	_, err = tx.Exec(
-		r.Context(),
-		`INSERT INTO stock_movements (
-			product_id,
-			type,
-			quantity,
-			previous_stock,
-			new_stock,
-			reason
-		)
-		VALUES (
-			$1,
-			'credit-sale',
-			$2,
-			$3,
-			$4,
-			'Product sold on credit'
-		)`,
-		product.ID,
-		request.Quantity,
-		previousStock,
-		newStock,
-	)
-
-	if err != nil {
-		http.Error(
-			w,
-			"Failed to record stock movement",
 			http.StatusInternalServerError,
 		)
 		return
@@ -375,6 +318,65 @@ func CreateCreditSale(w http.ResponseWriter, r *http.Request) {
 		http.Error(
 			w,
 			"Failed to update customer balance",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	// =========================
+	// UPDATE PRODUCT STOCK
+	// =========================
+
+	_, err = tx.Exec(
+		r.Context(),
+		`UPDATE products
+                SET quantity = $1
+                WHERE id = $2`,
+		newStock,
+		product.ID,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to update product stock",
+			http.StatusInternalServerError,
+		)
+		return
+	}
+
+	// =========================
+	// RECORD STOCK MOVEMENT
+	// =========================
+
+	_, err = tx.Exec(
+		r.Context(),
+		`INSERT INTO stock_movements (
+                        product_id,
+                        type,
+                        quantity,
+                        previous_stock,
+                        new_stock,
+                        reason
+                )
+                VALUES (
+                        $1,
+                        'credit-sale',
+                        $2,
+                        $3,
+                        $4,
+                        'Product sold on credit'
+                )`,
+		product.ID,
+		request.Quantity,
+		previousStock,
+		newStock,
+	)
+
+	if err != nil {
+		http.Error(
+			w,
+			"Failed to record stock movement",
 			http.StatusInternalServerError,
 		)
 		return

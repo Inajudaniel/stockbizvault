@@ -138,19 +138,21 @@ func CreateSale(w http.ResponseWriter, r *http.Request) {
 	_, err = tx.Exec(
 		r.Context(),
 		`INSERT INTO sale_items (
-			sale_id,
-			product_id,
-			product_name,
-			quantity,
-			unit_price,
-			total
-		)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
+        sale_id,
+        product_id,
+        product_name,
+        quantity,
+        unit_price,
+        unit_cost,
+        total
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		saleID,
 		product.ID,
 		product.Name,
 		saleRequest.Quantity,
 		product.SellingPrice,
+		product.PurchasePrice,
 		total,
 	)
 
