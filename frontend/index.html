@@ -1,0 +1,163 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StockBizVault | Inventory Management</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div class="app-container">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+            <div class="logo">
+                <h2>StockBiz<span>Vault</span></h2>
+                <p>Inventory Management</p>
+            </div>
+
+            <nav>
+                <a href="#" class="nav-link active" data-page="dashboard">
+                    Dashboard
+                </a>
+
+                <a href="#" class="nav-link" data-page="products">
+                    Products
+                </a>
+
+                <a href="#" class="nav-link" data-page="sales">
+                    Sales
+                </a>
+
+                <a href="#" class="nav-link" data-page="customers">
+                    Customers
+                </a>
+
+                <a href="#" class="nav-link" data-page="debts">
+                    Debts & Payments
+                </a>
+
+                <a href="#" class="nav-link" data-page="stock">
+                    Stock History
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <p>StockBizVault</p>
+                <small>Business made easier</small>
+            </div>
+        </aside>
+
+        <!-- MAIN CONTENT -->
+        <main class="main-content">
+
+            <header class="topbar">
+                <div>
+                    <h1 id="page-title">Dashboard</h1>
+                    <p>Welcome to your inventory management system.</p>
+                </div>
+
+                <div class="user-info">
+                    <div class="user-avatar">A</div>
+                    <span>Administrator</span>
+                </div>
+            </header>
+
+            <!-- DASHBOARD PAGE -->
+            <section id="dashboard-page" class="page active">
+
+                <div class="welcome-section">
+                    <h2>Business Overview</h2>
+                    <p>Monitor your business activities from one place.</p>
+                </div>
+
+                <div class="stats-grid">
+
+                    <div class="stat-card">
+                        <p>Total Products</p>
+                        <h2 id="total-products">--</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Total Stock</p>
+                        <h2 id="total-stock">--</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Low Stock Products</p>
+                        <h2 id="low-stock">--</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Total Revenue</p>
+                        <h2 id="total-revenue">--</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Gross Profit</p>
+                        <h2 id="gross-profit">--</h2>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Total Sales</p>
+                        <h2 id="total-sales">--</h2>
+                    </div>
+
+                </div>
+
+                <div class="content-card">
+                    <h3>Recent Activities</h3>
+                    <p>Sales and inventory activities will appear here.</p>
+                </div>
+
+            </section>
+
+            <!-- OTHER PAGES -->
+            <section id="products-page" class="page">
+                <div class="content-card">
+                    <h2>Products</h2>
+                    <p>Manage your business products and inventory.</p>
+                    <div id="products-content"></div>
+                </div>
+            </section>
+
+            <section id="sales-page" class="page">
+                <div class="content-card">
+                    <h2>Sales</h2>
+                    <p>Record and manage business sales.</p>
+                    <div id="sales-content"></div>
+                </div>
+            </section>
+
+            <section id="customers-page" class="page">
+                <div class="content-card">
+                    <h2>Customers</h2>
+                    <p>Manage your business customers.</p>
+                    <div id="customers-content"></div>
+                </div>
+            </section>
+
+            <section id="debts-page" class="page">
+                <div class="content-card">
+                    <h2>Debts & Payments</h2>
+                    <p>Track customer debts and payment records.</p>
+                    <div id="debts-content"></div>
+                </div>
+            </section>
+
+            <section id="stock-page" class="page">
+                <div class="content-card">
+                    <h2>Stock History</h2>
+                    <p>Monitor stock movements and adjustments.</p>
+                    <div id="stock-content"></div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

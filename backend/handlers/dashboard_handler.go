@@ -51,7 +51,7 @@ func GetDashboard(w http.ResponseWriter, r *http.Request) {
 			COALESCE(SUM(si.total), 0),
 			COALESCE(
 				SUM(
-					CAST(si.quantity AS NUMERIC) * p.purchase_price
+    				CAST(si.quantity AS NUMERIC) * COALESCE(si.unit_cost, p.purchase_price)
 				),
 				0
 			)

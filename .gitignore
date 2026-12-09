@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+*.log
+_nullable,
+et pager off

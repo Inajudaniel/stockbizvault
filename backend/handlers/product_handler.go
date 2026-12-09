@@ -722,23 +722,29 @@ func StockIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = tx.Exec(
-		r.Context(),
-		`INSERT INTO stock_movements (
-			product_id,
-			type,
-			quantity,
-			previous_stock,
-			new_stock,
-			reason
-		)
-		VALUES ($1, 'stock-in', $2, $3, $4, $5)`,
-		id,
-		stockRequest.Quantity,
-		previousStock,
-		newStock,
-		"New stock received",
-	)
+	reason := strings.TrimSpace(stockRequest.Reason)
+
+if reason == "" {
+    reason = "New stock received"
+}
+
+_, err = tx.Exec(
+    r.Context(),
+    `INSERT INTO stock_movements (
+        product_id,
+        type,
+        quantity,
+        previous_stock,
+        new_stock,
+        reason
+    )
+    VALUES ($1, 'stock-in', $2, $3, $4, $5)`,
+    id,
+    stockRequest.Quantity,
+    previousStock,
+    newStock,
+    reason,
+)
 
 	if err != nil {
 		http.Error(
@@ -1019,6 +1025,7 @@ func StockOut(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetStockMovements returns stock movement history for a product.
+
 func GetStockMovements(w http.ResponseWriter, r *http.Request) {
 
 	path := strings.TrimPrefix(
@@ -1051,10 +1058,11 @@ func GetStockMovements(w http.ResponseWriter, r *http.Request) {
 			quantity,
 			previous_stock,
 			new_stock,
-			COALESCE(reason, '')
+			COALESCE(reason, ''),
+			created_at
 		FROM stock_movements
 		WHERE product_id = $1
-		ORDER BY id`,
+		ORDER BY created_at DESC`,
 		id,
 	)
 
@@ -1083,6 +1091,7 @@ func GetStockMovements(w http.ResponseWriter, r *http.Request) {
 			&movement.PreviousStock,
 			&movement.NewStock,
 			&movement.Reason,
+			&movement.CreatedAt,
 		)
 
 		if err != nil {
@@ -1098,6 +1107,15 @@ func GetStockMovements(w http.ResponseWriter, r *http.Request) {
 			movements,
 			movement,
 		)
+	}
+
+	if err := rows.Err(); err != nil {
+		http.Error(
+			w,
+			"Failed to read stock movements",
+			http.StatusInternalServerError,
+		)
+		return
 	}
 
 	w.Header().Set(

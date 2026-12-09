@@ -1,5 +1,7 @@
 package models
 
+import "time"
+
 // Product represents a product in StockBizVault.
 type Product struct {
 	ID            int     `json:"id"`
@@ -20,16 +22,19 @@ type Product struct {
 
 // StockRequest represents a request to add stock to a product.
 type StockRequest struct {
-	Quantity int `json:"quantity"`
+    Quantity int    `json:"quantity"`
+    Reason   string `json:"reason"`
 }
+
 
 // StockMovement represents a change in product stock.
 type StockMovement struct {
 	ID            int    `json:"id"`
 	ProductID     int    `json:"productId"`
 	Type          string `json:"type"`
-	Quantity      int    `json:"quantity"`
+	Quantity 	  int    `json:"quantity"`
 	PreviousStock int    `json:"previousStock"`
 	NewStock      int    `json:"newStock"`
 	Reason        string `json:"reason"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
