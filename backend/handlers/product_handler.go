@@ -945,7 +945,7 @@ func StockOut(w http.ResponseWriter, r *http.Request) {
 		stockRequest.Quantity,
 		previousStock,
 		newStock,
-		"Stock removed",
+		strings.TrimSpace(stockRequest.Reason),
 	)
 
 	if err != nil {

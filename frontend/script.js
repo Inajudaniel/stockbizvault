@@ -602,9 +602,13 @@ function setupNavigation() {
 
             pageTitle.textContent = this.textContent.trim();
 
-            if (selectedPage === "products") {
-                loadProducts();
-            }
+           if (selectedPage === "products") {
+    loadProducts();
+}
+
+if (selectedPage === "stock") {
+    loadStockProducts();
+}
         });
     });
 }
@@ -613,5 +617,224 @@ function setupNavigation() {
 document.addEventListener("DOMContentLoaded", function() {
     setupNavigation();
     setupProductsPage();
+    setupStockPage();
     loadDashboard();
 });
+
+// =====================================
+// STOCK MANAGEMENT
+// =====================================
+
+async function loadStockProducts() {
+    const selectors = [
+        document.getElementById("stock-in-product"),
+        document.getElementById("stock-out-product"),
+        document.getElementById("stock-history-product")
+    ];
+
+    try {
+        const response = await fetch(`${API_URL}/products`);
+
+        if (!response.ok) {
+            throw new Error("Failed to load products");
+        }
+
+        products = await response.json();
+
+        selectors.forEach(select => {
+            if (!select) return;
+
+            select.innerHTML = `
+                <option value="">Choose a product</option>
+            `;
+
+            products.forEach(product => {
+                select.innerHTML += `
+                    <option value="${product.id}">
+                        ${escapeHTML(product.name)} (Stock: ${product.quantity})
+                    </option>
+                `;
+            });
+        });
+
+    } catch (error) {
+        console.error("Stock products error:", error);
+        showStockMessage("Could not load products.", "error");
+    }
+}
+
+
+// Display stock messages
+function showStockMessage(message, type) {
+    const messageBox = document.getElementById("stock-message");
+
+    if (!messageBox) return;
+
+    messageBox.textContent = message;
+    messageBox.className = `product-message ${type}`;
+}
+
+
+// Handle Stock In and Stock Out
+async function handleStockMovement(event, movementType) {
+    event.preventDefault();
+
+    const isStockIn = movementType === "stock-in";
+
+    const productId = document.getElementById(
+        isStockIn ? "stock-in-product" : "stock-out-product"
+    ).value;
+
+    const quantity = Number(document.getElementById(
+        isStockIn ? "stock-in-quantity" : "stock-out-quantity"
+    ).value);
+
+    const reason = document.getElementById(
+        isStockIn ? "stock-in-reason" : "stock-out-reason"
+    ).value.trim();
+
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type='submit']");
+
+    if (!productId || !Number.isInteger(quantity) || quantity <= 0) {
+        showStockMessage("Select a product and enter a valid quantity.", "error");
+        return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Processing...";
+
+    try {
+        const response = await fetch(
+            `${API_URL}/products/${productId}/${movementType}`,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    quantity: quantity,
+                    reason: reason
+                })
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error(await response.text());
+        }
+
+        const updatedProduct = await response.json();
+
+        showStockMessage(
+            `${updatedProduct.name} stock updated successfully. New quantity: ${updatedProduct.quantity}`,
+            "success"
+        );
+
+        form.reset();
+
+        await loadStockProducts();
+        await loadProducts();
+
+        const historySelect = document.getElementById("stock-history-product");
+        historySelect.value = productId;
+
+        await loadStockHistory(productId);
+
+    } catch (error) {
+        console.error("Stock movement error:", error);
+        showStockMessage(error.message || "Stock update failed.", "error");
+
+    } finally {
+        button.disabled = false;
+        button.textContent = isStockIn ? "Add Stock" : "Remove Stock";
+    }
+}
+
+
+// Load stock movement history
+async function loadStockHistory(productId) {
+    const tableBody = document.getElementById("stock-history-table");
+
+    if (!productId) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="7">Select a product to view its history.</td>
+            </tr>
+        `;
+        return;
+    }
+
+    tableBody.innerHTML = `
+        <tr>
+            <td colspan="7">Loading stock history...</td>
+        </tr>
+    `;
+
+    try {
+        const response = await fetch(
+            `${API_URL}/products/${productId}/stock-movements`
+        );
+
+        if (!response.ok) {
+            throw new Error("Failed to load stock history");
+        }
+
+        const movements = await response.json();
+
+        if (!movements.length) {
+            tableBody.innerHTML = `
+                <tr>
+                    <td colspan="7">No stock movements found.</td>
+                </tr>
+            `;
+            return;
+        }
+
+        const selectedProduct = products.find(
+            product => String(product.id) === String(productId)
+        );
+
+        tableBody.innerHTML = movements.map(movement => `
+            <tr>
+                <td>${new Date(movement.createdAt).toLocaleString()}</td>
+                <td>${escapeHTML(selectedProduct?.name || "Unknown")}</td>
+                <td>${escapeHTML(movement.type)}</td>
+                <td>${movement.quantity}</td>
+                <td>${movement.previousStock}</td>
+                <td>${movement.newStock}</td>
+                <td>${escapeHTML(movement.reason || "")}</td>
+            </tr>
+        `).join("");
+
+    } catch (error) {
+        console.error("Stock history error:", error);
+
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="7">Could not load stock history.</td>
+            </tr>
+        `;
+    }
+}
+
+
+// Set up stock page events
+function setupStockPage() {
+    const stockInForm = document.getElementById("stock-in-form");
+    const stockOutForm = document.getElementById("stock-out-form");
+    const historySelect = document.getElementById("stock-history-product");
+
+    if (!stockInForm || !stockOutForm || !historySelect) return;
+
+    stockInForm.addEventListener("submit", function(event) {
+        handleStockMovement(event, "stock-in");
+    });
+
+    stockOutForm.addEventListener("submit", function(event) {
+        handleStockMovement(event, "stock-out");
+    });
+
+    historySelect.addEventListener("change", function() {
+        loadStockHistory(this.value);
+    });
+}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"stockbizvault/database"
@@ -36,13 +37,15 @@ func GetDashboard(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
-		http.Error(
-			w,
-			"Failed to get product dashboard data",
-			http.StatusInternalServerError,
-		)
-		return
-	}
+    log.Printf("Dashboard product query error: %v", err)
+
+    http.Error(
+        w,
+        "Failed to get product dashboard data",
+        http.StatusInternalServerError,
+    )
+    return
+}
 
 	err = database.DB.QueryRow(
 		r.Context(),
